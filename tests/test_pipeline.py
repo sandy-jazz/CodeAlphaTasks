@@ -1,5 +1,3 @@
-"""Automated verification tests for feature engineering, models, and Streamlit UI."""
-
 from __future__ import annotations
 
 import json
@@ -15,7 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.features import ENGINEERED_FEATURES, RAW_CATEGORICAL_FEATURES, RAW_NUMERIC_FEATURES, engineer_features  # noqa: E402
+from src.features import ENGINEERED_FEATURES, RAW_CATEGORICAL_FEATURES, RAW_NUMERIC_FEATURES, engineer_features
 
 
 def test_feature_engineering_outputs() -> None:
@@ -23,7 +21,6 @@ def test_feature_engineering_outputs() -> None:
     enriched = engineer_features(df)
     for col in ENGINEERED_FEATURES:
         assert col in enriched.columns, f"Missing engineered feature: {col}"
-    # Spot-check non-negative bounds
     assert (enriched["credit_utilization"].dropna() >= 0).all()
     assert (enriched["weighted_delinquency_score"] >= 0).all()
     assert (enriched["estimated_new_monthly_payment"] > 0).all()
@@ -45,7 +42,6 @@ def test_models_and_metadata() -> None:
         assert probs.shape == (10,)
         assert np.all((probs >= 0.0) & (probs <= 1.0))
 
-    # Confirm static evaluation plots were generated
     expected_plots = [
         "model_comparison.png",
         "roc_curves.png",
@@ -64,11 +60,9 @@ def test_streamlit_views_render_cleanly() -> None:
     at = AppTest.from_file(app_path, default_timeout=20).run()
     assert not at.exception, f"Default view raised: {at.exception}"
 
-    # Switch preset profile on Credit predictor view
     at.segmented_control(key="preset_profile").set_value("High-risk applicant").run()
     assert not at.exception, f"High-risk preset raised: {at.exception}"
 
-    # Exercise all remaining sidebar views
     for view_name in ["Model evaluation", "Feature engineering & EDA", "Batch scoring"]:
         at.radio(key="workspace_view").set_value(view_name).run()
         assert not at.exception, f"View '{view_name}' raised: {at.exception}"

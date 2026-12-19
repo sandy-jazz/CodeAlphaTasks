@@ -1,14 +1,3 @@
-"""Train, cross-validate, evaluate, and persist creditworthiness classifiers.
-
-Trains three classification pipelines on engineered financial history features:
-  1. Logistic Regression
-  2. Decision Tree
-  3. Random Forest
-
-Saves fitted pipelines, JSON metadata (metrics, curves, feature importances),
-and static evaluation charts under ``reports/``.
-"""
-
 from __future__ import annotations
 
 import json
@@ -49,7 +38,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.features import (  # noqa: E402
+from src.features import (
     ENGINEERED_FEATURES,
     NUMERIC_FEATURES,
     RAW_CATEGORICAL_FEATURES,
@@ -58,7 +47,7 @@ from src.features import (  # noqa: E402
     FinancialFeatureEngineer,
     engineer_features,
 )
-from src.generate_dataset import save_dataset  # noqa: E402
+from src.generate_dataset import save_dataset
 
 
 DATA_PATH = PROJECT_ROOT / "data" / "credit_data.csv"
@@ -86,7 +75,6 @@ PALETTE = {
 
 
 def configure_plot_style() -> None:
-    """Apply a consistent dark slate visual style matching the Streamlit theme."""
     plt.rcParams.update(
         {
             "figure.facecolor": PALETTE["bg"],
@@ -108,7 +96,6 @@ def configure_plot_style() -> None:
 
 
 def build_preprocessor(scale_numeric: bool) -> ColumnTransformer:
-    """Build imputation, optional scaling, and encoding transformer."""
     num_steps: list[tuple[str, Any]] = [("imputer", SimpleImputer(strategy="median"))]
     if scale_numeric:
         num_steps.append(("scaler", StandardScaler()))
@@ -130,7 +117,6 @@ def build_preprocessor(scale_numeric: bool) -> ColumnTransformer:
 
 
 def build_pipelines() -> dict[str, Pipeline]:
-    """Construct full end-to-end classification pipelines."""
     return {
         "Logistic Regression": Pipeline(
             steps=[
@@ -176,14 +162,12 @@ def build_pipelines() -> dict[str, Pipeline]:
 
 
 def extract_feature_names(pipeline: Pipeline) -> list[str]:
-    """Return human-readable feature names after ColumnTransformer."""
     preprocessor: ColumnTransformer = pipeline.named_steps["preprocess"]
     names = preprocessor.get_feature_names_out()
     return [n.replace("num__", "").replace("cat__", "") for n in names]
 
 
 def extract_feature_importance(pipeline: Pipeline, model_name: str) -> list[dict[str, float | str]]:
-    """Extract normalized importance scores (or signed coefficients for logistic)."""
     feature_names = extract_feature_names(pipeline)
     clf = pipeline.named_steps["classifier"]
 
@@ -215,7 +199,6 @@ def extract_feature_importance(pipeline: Pipeline, model_name: str) -> list[dict
 
 
 def downsample_curve(x: np.ndarray, y: np.ndarray, thresholds: np.ndarray | None = None, max_points: int = 120) -> dict[str, list[float]]:
-    """Downsample curve arrays evenly so metadata.json stays compact and crisp."""
     n = len(x)
     if n <= max_points:
         idx = np.arange(n)
@@ -226,14 +209,12 @@ def downsample_curve(x: np.ndarray, y: np.ndarray, thresholds: np.ndarray | None
         "y": [round(float(v), 5) for v in y[idx]],
     }
     if thresholds is not None:
-        # Handle precision_recall_curve returning len(thresholds) == len(x) - 1
         t_aligned = np.append(thresholds, thresholds[-1]) if len(thresholds) == n - 1 else thresholds
         result["thresholds"] = [round(float(v), 5) for v in np.clip(t_aligned[idx], 0.0, 1.0)]
     return result
 
 
 def compute_threshold_table(y_true: np.ndarray, y_prob: np.ndarray) -> list[dict[str, float]]:
-    """Precompute classification metrics across probability decision thresholds."""
     rows: list[dict[str, float]] = []
     for thr in np.round(np.arange(0.15, 0.90, 0.05), 2):
         preds = (y_prob >= thr).astype(int)
@@ -255,11 +236,9 @@ def save_plots(
     results: dict[str, dict[str, Any]],
     best_model_name: str,
 ) -> None:
-    """Generate and save evaluation and EDA plots into reports/."""
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     configure_plot_style()
 
-    # 1. Model Comparison Bar Chart
     metric_keys = ["accuracy", "precision", "recall", "f1", "roc_auc"]
     metric_labels = ["Accuracy", "Precision", "Recall", "F1-Score", "ROC-AUC"]
     model_names = list(results.keys())
@@ -283,7 +262,6 @@ def save_plots(
     fig.savefig(REPORTS_DIR / "model_comparison.png")
     plt.close(fig)
 
-    # 2. Combined ROC Curves
     fig, ax = plt.subplots(figsize=(7.5, 5.5))
     ax.plot([0, 1], [0, 1], linestyle="--", color=PALETTE["muted"], linewidth=1.2, label="Random Baseline (AUC = 0.500)")
     for name, res in results.items():
@@ -303,14 +281,13 @@ def save_plots(
     fig.savefig(REPORTS_DIR / "roc_curves.png")
     plt.close(fig)
 
-    # 3. Combined Precision-Recall Curves
     fig, ax = plt.subplots(figsize=(7.5, 5.5))
     baseline = float(df[TARGET_COLUMN].mean())
     ax.axhline(baseline, linestyle="--", color=PALETTE["muted"], linewidth=1.2, label=f"No-Skill Baseline (AP = {baseline:.3f})")
     for name, res in results.items():
         ax.plot(
-            res["pr_curve"]["y"],  # recall
-            res["pr_curve"]["x"],  # precision
+            res["pr_curve"]["y"],
+            res["pr_curve"]["x"],
             color=PALETTE[name],
             linewidth=2.3,
             label=f"{name} (AP = {res['metrics']['pr_auc']:.3f})",
@@ -325,7 +302,6 @@ def save_plots(
     fig.savefig(REPORTS_DIR / "precision_recall_curves.png")
     plt.close(fig)
 
-    # 4. Side-by-side Confusion Matrices
     fig, axes = plt.subplots(1, 3, figsize=(13.2, 4.2))
     for ax, (name, res) in zip(axes, results.items()):
         cm = np.array(res["confusion_matrix"])
@@ -348,7 +324,6 @@ def save_plots(
     fig.savefig(REPORTS_DIR / "confusion_matrices.png", bbox_inches="tight")
     plt.close(fig)
 
-    # 5. Feature Importance (Random Forest vs Logistic Regression)
     fig, axes = plt.subplots(1, 2, figsize=(13.6, 5.8))
     rf_imp = pd.DataFrame(results["Random Forest"]["feature_importance"][:12]).iloc[::-1]
     axes[0].barh(rf_imp["feature"], rf_imp["importance"], color=PALETTE["Random Forest"], alpha=0.92)
@@ -368,12 +343,10 @@ def save_plots(
     fig.savefig(REPORTS_DIR / "feature_importance.png")
     plt.close(fig)
 
-    # 6. EDA Overview (Engineered Ratios vs Creditworthiness)
     enriched = engineer_features(df.copy())
     enriched["Status"] = enriched[TARGET_COLUMN].map({0: "High Risk", 1: "Creditworthy"})
 
     fig, axes = plt.subplots(2, 2, figsize=(12, 8.2))
-    # Target counts
     counts = enriched["Status"].value_counts()
     axes[0, 0].bar(counts.index, counts.values, color=[PALETTE["good"], PALETTE["bad"]], alpha=0.9)
     for idx, val in enumerate(counts.values):
@@ -404,7 +377,6 @@ def save_plots(
 
 
 def train_and_evaluate() -> dict[str, Any]:
-    """Run full training pipeline and persist artifacts."""
     if not DATA_PATH.exists():
         print(f"Dataset not found at {DATA_PATH}. Generating synthetic dataset...")
         df = save_dataset(DATA_PATH, n_samples=5000, seed=42)

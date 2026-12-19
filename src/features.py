@@ -1,130 +1,230 @@
-"""Feature engineering module for creditworthiness modeling.
-
-Defines a scikit-learn compatible transformer so raw financial inputs are
-transformed identically during cross-validation, evaluation, and live inference.
-"""
-
 from __future__ import annotations
 
+from pathlib import Path
 import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator, TransformerMixin
 
 
-RAW_NUMERIC_FEATURES = [
-    "age",
-    "annual_income",
-    "employment_years",
-    "loan_amount",
-    "loan_term_months",
-    "interest_rate",
-    "total_existing_debt",
-    "monthly_debt_payment",
-    "credit_limit",
-    "credit_balance",
-    "credit_history_years",
-    "num_open_accounts",
-    "num_credit_inquiries_6m",
-    "num_late_payments_30d",
-    "num_late_payments_90d",
-    "on_time_payment_rate",
-    "has_bankruptcy",
-    "savings_balance",
-    "checking_balance",
+HOME_OWNERSHIP_LEVELS = ["RENT", "MORTGAGE", "OWN"]
+LOAN_PURPOSES = [
+    "DEBT_CONSOLIDATION",
+    "CREDIT_CARD",
+    "HOME_IMPROVEMENT",
+    "AUTO",
+    "EDUCATION",
+    "MEDICAL",
+    "SMALL_BUSINESS",
 ]
-
-RAW_CATEGORICAL_FEATURES = [
-    "home_ownership",
-    "loan_purpose",
-]
-
-ENGINEERED_FEATURES = [
-    "debt_to_income_ratio",
-    "total_debt_to_income",
-    "loan_to_income_ratio",
-    "credit_utilization",
-    "estimated_new_monthly_payment",
-    "post_loan_dti",
-    "liquidity_ratio",
-    "weighted_delinquency_score",
-    "payment_reliability_index",
-    "credit_inquiry_intensity",
-    "income_per_account",
-    "employment_stability_ratio",
-]
-
-NUMERIC_FEATURES = RAW_NUMERIC_FEATURES + ENGINEERED_FEATURES
-TARGET_COLUMN = "creditworthy"
+LOAN_TERMS = [12, 24, 36, 48, 60]
 
 
-def compute_monthly_payment(
-    loan_amount: pd.Series,
-    annual_rate_pct: pd.Series,
-    term_months: pd.Series,
-) -> pd.Series:
-    """Standard fixed-rate amortized monthly payment calculation."""
-    monthly_rate = (annual_rate_pct / 100.0) / 12.0
-    n = np.maximum(term_months.astype(float), 1.0)
-    # Handle zero-rate loans gracefully
-    factor = np.where(
-        monthly_rate > 1e-9,
-        (monthly_rate * np.power(1.0 + monthly_rate, n)) / np.maximum(np.power(1.0 + monthly_rate, n) - 1.0, 1e-9),
-        1.0 / n,
+def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+
+    age = np.clip(rng.normal(loc=39, scale=11, size=n_samples).round(), 21, 70).astype(int)
+
+    max_emp = np.maximum(age - 20, 1)
+    employment_years = np.clip(
+        rng.gamma(shape=2.2, scale=3.2, size=n_samples),
+        0,
+        max_emp,
+    ).round(1)
+
+    log_income = rng.normal(loc=10.85, scale=0.52, size=n_samples) + 0.012 * employment_years
+    annual_income = np.clip(np.exp(log_income), 18_000, 320_000).round(-2)
+
+    home_ownership = rng.choice(HOME_OWNERSHIP_LEVELS, size=n_samples, p=[0.42, 0.43, 0.15])
+    loan_purpose = rng.choice(
+        LOAN_PURPOSES,
+        size=n_samples,
+        p=[0.30, 0.22, 0.14, 0.12, 0.08, 0.07, 0.07],
     )
-    return loan_amount.astype(float) * factor
+    loan_term_months = rng.choice(LOAN_TERMS, size=n_samples, p=[0.08, 0.16, 0.40, 0.14, 0.22])
 
+    latent_health = rng.normal(0.0, 1.0, size=n_samples)
 
-def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Add domain-specific financial ratios and risk indicators to a copy of df."""
-    out = df.copy()
+    credit_history_years = np.clip(
+        (age - 19) * rng.uniform(0.35, 0.90, size=n_samples) + rng.normal(0, 1.5, size=n_samples),
+        0.5,
+        40.0,
+    ).round(1)
 
-    safe_income = out["annual_income"].astype(float).clip(lower=1.0)
-    safe_monthly_income = safe_income / 12.0
-    safe_limit = out["credit_limit"].astype(float).clip(lower=1.0)
-    safe_accounts = out["num_open_accounts"].astype(float).clip(lower=1.0)
-    safe_adult_years = (out["age"].astype(float) - 18.0).clip(lower=1.0)
+    num_open_accounts = np.clip(
+        rng.poisson(lam=5.2, size=n_samples) + 1,
+        1,
+        20,
+    ).astype(int)
 
-    out["debt_to_income_ratio"] = (out["monthly_debt_payment"].astype(float) * 12.0) / safe_income
-    out["total_debt_to_income"] = (
-        out["total_existing_debt"].astype(float) + out["loan_amount"].astype(float)
-    ) / safe_income
-    out["loan_to_income_ratio"] = out["loan_amount"].astype(float) / safe_income
-    out["credit_utilization"] = (out["credit_balance"].astype(float) / safe_limit).clip(lower=0.0, upper=1.5)
+    credit_limit = np.clip(
+        annual_income * rng.uniform(0.18, 0.65, size=n_samples)
+        * (1.0 + 0.025 * credit_history_years),
+        2_000,
+        150_000,
+    ).round(-2)
 
-    est_payment = compute_monthly_payment(
-        out["loan_amount"],
-        out["interest_rate"],
-        out["loan_term_months"],
+    base_util = 1.0 / (1.0 + np.exp(0.95 * latent_health + 0.25))
+    utilization = np.clip(base_util + rng.normal(0, 0.16, size=n_samples), 0.01, 1.25)
+    credit_balance = (credit_limit * utilization).round(0)
+
+    total_existing_debt = np.clip(
+        credit_balance + annual_income * np.clip(rng.gamma(1.6, 0.14, size=n_samples) - 0.06 * latent_health, 0.02, 1.4),
+        0,
+        400_000,
+    ).round(-1)
+
+    monthly_debt_payment = np.clip(
+        total_existing_debt * rng.uniform(0.022, 0.048, size=n_samples)
+        + credit_balance * 0.02,
+        0,
+        15_000,
+    ).round(2)
+
+    loan_amount = np.clip(
+        annual_income * rng.uniform(0.08, 0.45, size=n_samples),
+        1_500,
+        65_000,
+    ).round(-2)
+
+    late_30_rate = np.exp(-0.9 - 0.85 * latent_health)
+    num_late_payments_30d = np.clip(rng.poisson(lam=late_30_rate), 0, 12).astype(int)
+
+    late_90_rate = np.exp(-2.2 - 1.15 * latent_health)
+    num_late_payments_90d = np.clip(rng.poisson(lam=late_90_rate), 0, 8).astype(int)
+
+    inquiries_rate = np.exp(0.05 - 0.45 * latent_health)
+    num_credit_inquiries_6m = np.clip(rng.poisson(lam=inquiries_rate), 0, 8).astype(int)
+
+    bankruptcy_prob = 1.0 / (1.0 + np.exp(3.2 + 1.1 * latent_health))
+    has_bankruptcy = rng.binomial(1, bankruptcy_prob).astype(int)
+
+    on_time_payment_rate = np.clip(
+        0.99
+        - 0.045 * num_late_payments_30d
+        - 0.11 * num_late_payments_90d
+        - 0.08 * has_bankruptcy
+        + rng.normal(0, 0.025, size=n_samples),
+        0.35,
+        1.00,
+    ).round(3)
+
+    savings_balance = np.clip(
+        annual_income * np.exp(-2.3 + 0.75 * latent_health + rng.normal(0, 0.7, size=n_samples)),
+        0,
+        250_000,
+    ).round(0)
+    checking_balance = np.clip(
+        (annual_income / 12.0) * np.exp(-0.2 + 0.35 * latent_health + rng.normal(0, 0.55, size=n_samples)),
+        50,
+        60_000,
+    ).round(0)
+
+    interest_rate = np.clip(
+        11.2
+        - 2.6 * latent_health
+        + 4.5 * utilization
+        + 0.045 * (loan_term_months - 36)
+        + 1.6 * num_late_payments_90d
+        + rng.normal(0, 1.8, size=n_samples),
+        4.5,
+        28.9,
+    ).round(2)
+
+    dti = (monthly_debt_payment * 12.0) / np.maximum(annual_income, 1.0)
+    lti = loan_amount / np.maximum(annual_income, 1.0)
+    liquidity = (savings_balance + checking_balance) / np.maximum(monthly_debt_payment * 6.0, 500.0)
+
+    purpose_effect = pd.Series(loan_purpose).map(
+        {
+            "HOME_IMPROVEMENT": 0.25,
+            "AUTO": 0.20,
+            "EDUCATION": 0.10,
+            "DEBT_CONSOLIDATION": -0.05,
+            "CREDIT_CARD": -0.10,
+            "MEDICAL": -0.20,
+            "SMALL_BUSINESS": -0.45,
+        }
+    ).to_numpy()
+    home_effect = pd.Series(home_ownership).map(
+        {"OWN": 0.35, "MORTGAGE": 0.25, "RENT": -0.15}
+    ).to_numpy()
+
+    stacked_risk_penalty = (
+        -0.95 * ((utilization > 0.75) & (num_late_payments_30d >= 2)).astype(float)
+        -0.80 * ((dti > 0.42) & (liquidity < 0.8)).astype(float)
+        +0.45 * ((on_time_payment_rate >= 0.96) & (credit_history_years >= 8)).astype(float)
     )
-    out["estimated_new_monthly_payment"] = est_payment
-    out["post_loan_dti"] = (out["monthly_debt_payment"].astype(float) + est_payment) / safe_monthly_income
 
-    liquid_assets = out["savings_balance"].astype(float) + out["checking_balance"].astype(float)
-    six_month_debt = (out["monthly_debt_payment"].astype(float) * 6.0).clip(lower=500.0)
-    out["liquidity_ratio"] = (liquid_assets / six_month_debt).clip(lower=0.0, upper=25.0)
-
-    out["weighted_delinquency_score"] = (
-        out["num_late_payments_30d"].astype(float) * 1.0
-        + out["num_late_payments_90d"].astype(float) * 3.5
-        + out["has_bankruptcy"].astype(float) * 5.0
+    log_odds = (
+        1.55
+        - 2.65 * dti
+        - 1.45 * lti
+        - 2.05 * utilization
+        + 3.10 * (on_time_payment_rate - 0.88)
+        - 0.42 * num_late_payments_30d
+        - 0.95 * num_late_payments_90d
+        - 0.28 * num_credit_inquiries_6m
+        - 1.35 * has_bankruptcy
+        + 0.055 * np.minimum(credit_history_years, 20)
+        + 0.045 * np.minimum(employment_years, 15)
+        + 0.28 * np.log1p(np.minimum(liquidity, 10))
+        - 0.055 * (interest_rate - 11.0)
+        + purpose_effect
+        + home_effect
+        + stacked_risk_penalty
+        + rng.normal(0, 0.85, size=n_samples)
     )
-    out["payment_reliability_index"] = out["on_time_payment_rate"].astype(float) * np.log1p(
-        out["credit_history_years"].astype(float).clip(lower=0.0)
+
+    prob_good = 1.0 / (1.0 + np.exp(-log_odds))
+    creditworthy = rng.binomial(1, prob_good).astype(int)
+
+    df = pd.DataFrame(
+        {
+            "age": age,
+            "annual_income": annual_income,
+            "employment_years": employment_years,
+            "home_ownership": home_ownership,
+            "loan_purpose": loan_purpose,
+            "loan_amount": loan_amount,
+            "loan_term_months": loan_term_months,
+            "interest_rate": interest_rate,
+            "total_existing_debt": total_existing_debt,
+            "monthly_debt_payment": monthly_debt_payment,
+            "credit_limit": credit_limit,
+            "credit_balance": credit_balance,
+            "credit_history_years": credit_history_years,
+            "num_open_accounts": num_open_accounts,
+            "num_credit_inquiries_6m": num_credit_inquiries_6m,
+            "num_late_payments_30d": num_late_payments_30d,
+            "num_late_payments_90d": num_late_payments_90d,
+            "on_time_payment_rate": on_time_payment_rate,
+            "has_bankruptcy": has_bankruptcy,
+            "savings_balance": savings_balance,
+            "checking_balance": checking_balance,
+            "creditworthy": creditworthy,
+        }
     )
-    out["credit_inquiry_intensity"] = out["num_credit_inquiries_6m"].astype(float) / safe_accounts
-    out["income_per_account"] = safe_income / safe_accounts
-    out["employment_stability_ratio"] = (
-        out["employment_years"].astype(float) / safe_adult_years
-    ).clip(lower=0.0, upper=1.0)
 
-    return out
+    for col, frac in [
+        ("employment_years", 0.03),
+        ("savings_balance", 0.025),
+        ("credit_limit", 0.02),
+    ]:
+        missing_idx = rng.choice(n_samples, size=int(n_samples * frac), replace=False)
+        df.loc[missing_idx, col] = np.nan
+
+    return df
 
 
-class FinancialFeatureEngineer(BaseEstimator, TransformerMixin):
-    """Stateless sklearn transformer that appends engineered financial features."""
+def save_dataset(output_path: Path, n_samples: int = 5000, seed: int = 42) -> pd.DataFrame:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    df = generate_credit_dataset(n_samples=n_samples, seed=seed)
+    df.to_csv(output_path, index=False)
+    return df
 
-    def fit(self, X: pd.DataFrame, y: pd.Series | None = None) -> "FinancialFeatureEngineer":
-        return self
 
-    def transform(self, X: pd.DataFrame) -> pd.DataFrame:
-        return engineer_features(pd.DataFrame(X))
+if __name__ == "__main__":
+    project_root = Path(__file__).resolve().parent.parent
+    out = project_root / "data" / "credit_data.csv"
+    data = save_dataset(out)
+    pos_rate = data["creditworthy"].mean()
+    print(f"Saved {len(data):,} records to {out} (creditworthy rate: {pos_rate:.1%})")

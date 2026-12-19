@@ -3,125 +3,161 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
-from src.data_augmentation import add_white_noise, time_shift
 from src.dataset_loader import (
-    load_dataset_records,
-    parse_emodb_emotion,
-    parse_ravdess_emotion,
-    parse_tess_emotion,
+    fix_emnist_orientation,
+    load_custom_image_folder,
+    load_dataset,
+    load_word_manifest,
 )
-from src.feature_extraction import (
-    normalize_signal_length,
-    pad_or_truncate_sequence,
-    standardize_features,
+from src.image_preprocessing import (
+    auto_invert_if_light_background,
+    binarize_image,
+    compute_otsu_threshold,
+    crop_and_center_character,
+    normalize_images,
+    preprocess_character_image,
+    preprocess_word_image,
+    segment_characters,
 )
+from src.sequence_decoder import ctc_greedy_decode, decode_indices, encode_text
 
 
-class TestDatasetLoader(unittest.TestCase):
-    def test_parse_ravdess_emotion(self) -> None:
-        self.assertEqual(parse_ravdess_emotion("03-01-03-01-02-01-12.wav"), "happy")
-        self.assertEqual(parse_ravdess_emotion("03-01-05-02-01-02-01.wav"), "angry")
-        self.assertEqual(parse_ravdess_emotion("03-01-04-01-01-01-05.wav"), "sad")
-        self.assertIsNone(parse_ravdess_emotion("invalid_name.wav"))
-        self.assertIsNone(parse_ravdess_emotion("03-01-99-01-01-01-01.wav"))
+class TestImagePreprocessing(unittest.TestCase):
+    def test_normalize_images(self) -> None:
+        batch = np.full((2, 28, 28), 255, dtype=np.uint8)
+        norm = normalize_images(batch)
+        self.assertEqual(norm.shape, (2, 28, 28, 1))
+        self.assertEqual(norm.dtype, np.float32)
+        self.assertAlmostEqual(float(norm.max()), 1.0, places=5)
 
-    def test_parse_tess_emotion(self) -> None:
-        self.assertEqual(parse_tess_emotion(Path("OAF_happy/OAF_back_happy.wav")), "happy")
-        self.assertEqual(parse_tess_emotion(Path("YAF_pleasant_surprised/YAF_back_ps.wav")), "surprised")
-        self.assertEqual(parse_tess_emotion(Path("OAF_Fear/OAF_bar_fear.wav")), "fearful")
-        self.assertEqual(parse_tess_emotion(Path("YAF_angry/YAF_bite_angry.wav")), "angry")
-        self.assertIsNone(parse_tess_emotion(Path("unknown/sample.wav")))
+    def test_auto_invert_if_light_background(self) -> None:
+        white_bg = np.full((28, 28), 255, dtype=np.uint8)
+        white_bg[10:18, 10:18] = 0
+        inverted = auto_invert_if_light_background(white_bg)
+        self.assertEqual(int(inverted[0, 0]), 0)
+        self.assertEqual(int(inverted[14, 14]), 255)
 
-    def test_parse_emodb_emotion(self) -> None:
-        self.assertEqual(parse_emodb_emotion("03a01Wa.wav"), "angry")
-        self.assertEqual(parse_emodb_emotion("03a01Fa.wav"), "happy")
-        self.assertEqual(parse_emodb_emotion("03a01Ta.wav"), "sad")
-        self.assertEqual(parse_emodb_emotion("03a01Na.wav"), "neutral")
-        self.assertEqual(parse_emodb_emotion("03a01La.wav"), "boredom")
-        self.assertEqual(parse_emodb_emotion("03a01Ea.wav"), "disgust")
-        self.assertEqual(parse_emodb_emotion("03a01Aa.wav"), "fearful")
-        self.assertIsNone(parse_emodb_emotion("03a.wav"))
+        dark_bg = np.zeros((28, 28), dtype=np.uint8)
+        dark_bg[10:18, 10:18] = 255
+        unchanged = auto_invert_if_light_background(dark_bg)
+        self.assertEqual(int(unchanged[0, 0]), 0)
+        self.assertEqual(int(unchanged[14, 14]), 255)
 
-    def test_load_dataset_records_all_and_filter(self) -> None:
+    def test_otsu_and_binarize(self) -> None:
+        image = np.zeros((20, 20), dtype=np.uint8)
+        image[5:15, 5:15] = 220
+        threshold = compute_otsu_threshold(image)
+        self.assertTrue(0 <= threshold <= 220)
+        binary = binarize_image(image, threshold=threshold)
+        self.assertEqual(set(np.unique(binary)), {0, 255})
+
+    def test_crop_and_center_character(self) -> None:
+        image = np.zeros((40, 40), dtype=np.uint8)
+        image[2:12, 30:36] = 255
+        centered = crop_and_center_character(image, target_size=28, padding=4)
+        self.assertEqual(centered.shape, (28, 28))
+        self.assertGreater(int(centered[14, 14]), 0)
+
+        empty = crop_and_center_character(np.zeros((28, 28), dtype=np.uint8), target_size=28)
+        self.assertEqual(int(np.sum(empty)), 0)
+
+    def test_preprocess_character_and_word_images(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
-            raw_dir = Path(tmp_dir)
-            ravdess_file = raw_dir / "ravdess" / "Actor_01" / "03-01-03-01-01-01-01.wav"
-            tess_file = raw_dir / "tess" / "OAF_angry" / "OAF_back_angry.wav"
-            emodb_file = raw_dir / "emodb" / "03a01Ta.wav"
-            for path in (ravdess_file, tess_file, emodb_file):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(b"")
+            char_path = Path(tmp_dir) / "char.png"
+            char_img = np.full((60, 60), 255, dtype=np.uint8)
+            char_img[15:45, 25:35] = 10
+            Image.fromarray(char_img).save(char_path)
 
-            all_df = load_dataset_records(dataset_name="all", raw_dir=raw_dir)
-            self.assertEqual(len(all_df), 3)
-            self.assertEqual(set(all_df["emotion"]), {"happy", "angry", "sad"})
-            self.assertEqual(set(all_df["dataset"]), {"ravdess", "tess", "emodb"})
+            char_tensor = preprocess_character_image(char_path, target_size=28)
+            self.assertEqual(char_tensor.shape, (28, 28, 1))
+            self.assertEqual(char_tensor.dtype, np.float32)
+            self.assertGreater(float(char_tensor.max()), 0.5)
 
-            filtered_df = load_dataset_records(
-                dataset_name="all",
-                raw_dir=raw_dir,
-                target_emotions=["happy", "sad"],
+            word_path = Path(tmp_dir) / "word.png"
+            word_img = np.full((40, 120), 255, dtype=np.uint8)
+            word_img[8:32, 10:25] = 0
+            word_img[8:32, 40:55] = 0
+            Image.fromarray(word_img).save(word_path)
+
+            word_tensor = preprocess_word_image(word_path, img_height=32, img_width=128)
+            self.assertEqual(word_tensor.shape, (32, 128, 1))
+            self.assertGreater(float(word_tensor.max()), 0.5)
+
+    def test_segment_characters_finds_three_glyphs(self) -> None:
+        strip = np.zeros((40, 120), dtype=np.uint8)
+        strip[8:32, 10:20] = 255
+        strip[8:32, 45:55] = 255
+        strip[8:32, 85:95] = 255
+
+        crops, boxes = segment_characters(strip, min_width=2, ink_threshold=10, target_size=28)
+        self.assertEqual(len(crops), 3)
+        self.assertEqual(len(boxes), 3)
+        self.assertTrue(boxes[0][0] < boxes[1][0] < boxes[2][0])
+        self.assertEqual(crops[0].shape, (28, 28, 1))
+
+
+class TestDatasetLoaderAndDecoder(unittest.TestCase):
+    def test_fix_emnist_orientation(self) -> None:
+        sample_3d = np.arange(12).reshape(2, 2, 3)
+        transposed_3d = fix_emnist_orientation(sample_3d)
+        self.assertEqual(transposed_3d.shape, (2, 3, 2))
+
+        sample_4d = np.arange(12).reshape(2, 2, 3, 1)
+        transposed_4d = fix_emnist_orientation(sample_4d)
+        self.assertEqual(transposed_4d.shape, (2, 3, 2, 1))
+
+    def test_load_custom_image_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            for label in ("A", "B"):
+                folder = root / label
+                folder.mkdir(parents=True, exist_ok=True)
+                for idx in range(5):
+                    img = np.zeros((28, 28), dtype=np.uint8)
+                    img[8:20, 10:18] = 255
+                    Image.fromarray(img).save(folder / f"{label}_{idx}.png")
+
+            x_train, y_train, x_test, y_test, class_names = load_custom_image_folder(
+                root,
+                image_size=28,
+                test_ratio=0.2,
+                random_state=42,
             )
-            self.assertEqual(len(filtered_df), 2)
-            self.assertEqual(set(filtered_df["emotion"]), {"happy", "sad"})
+            self.assertEqual(class_names, ["A", "B"])
+            self.assertEqual(len(x_train) + len(x_test), 10)
+            self.assertEqual(len(y_train) + len(y_test), 10)
+            self.assertEqual(x_train.shape[1:], (28, 28, 1))
 
-            ravdess_only = load_dataset_records(dataset_name="ravdess", raw_dir=raw_dir)
-            self.assertEqual(len(ravdess_only), 1)
-            self.assertEqual(ravdess_only.iloc[0]["emotion"], "happy")
+    def test_load_word_manifest_and_invalid_dataset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            csv_path = Path(tmp_dir) / "manifest.csv"
+            csv_path.write_text("filepath,text\na.png,hello\nb.png,world\n", encoding="utf-8")
+            df = load_word_manifest(csv_path)
+            self.assertEqual(len(df), 2)
+            self.assertEqual(list(df["text"]), ["hello", "world"])
 
-    def test_load_dataset_records_invalid_name(self) -> None:
         with self.assertRaises(ValueError):
-            load_dataset_records(dataset_name="unknown_dataset")
+            load_dataset("invalid_dataset")
 
+    def test_encode_decode_and_ctc_greedy(self) -> None:
+        charset = "ABC"
+        encoded = encode_text("CAB", charset)
+        self.assertEqual(encoded, [2, 0, 1])
+        self.assertEqual(decode_indices(encoded, charset), "CAB")
 
-class TestSignalAndFeatures(unittest.TestCase):
-    def test_normalize_signal_length(self) -> None:
-        short = np.ones(100, dtype=np.float32)
-        padded = normalize_signal_length(short, sample_rate=200, duration=1.0)
-        self.assertEqual(padded.shape, (200,))
-        self.assertEqual(float(padded[150]), 0.0)
+        with self.assertRaises(ValueError):
+            encode_text("Z", charset)
 
-        long = np.ones(500, dtype=np.float32)
-        truncated = normalize_signal_length(long, sample_rate=200, duration=1.0)
-        self.assertEqual(truncated.shape, (200,))
+        blank = len(charset)
+        sequence = [0, 0, blank, 0, 1, 1, blank, 2]
+        probs = np.zeros((1, len(sequence), len(charset) + 1), dtype=np.float32)
+        for step, token in enumerate(sequence):
+            probs[0, step, token] = 0.99
 
-        exact = np.ones(200, dtype=np.float32)
-        unchanged = normalize_signal_length(exact, sample_rate=200, duration=1.0)
-        self.assertEqual(unchanged.shape, (200,))
-
-    def test_pad_or_truncate_sequence(self) -> None:
-        seq_short = np.ones((40, 10), dtype=np.float32)
-        padded = pad_or_truncate_sequence(seq_short, max_len=20)
-        self.assertEqual(padded.shape, (40, 20))
-        self.assertEqual(float(padded[0, 15]), 0.0)
-
-        seq_long = np.ones((40, 30), dtype=np.float32)
-        truncated = pad_or_truncate_sequence(seq_long, max_len=20)
-        self.assertEqual(truncated.shape, (40, 20))
-
-    def test_augmentations_preserve_shape(self) -> None:
-        signal = np.sin(np.linspace(0, 10, 1000)).astype(np.float32)
-        noisy = add_white_noise(signal, noise_factor=0.01, rng=np.random.default_rng(7))
-        shifted = time_shift(signal, shift_max=0.2, rng=np.random.default_rng(7))
-        self.assertEqual(noisy.shape, signal.shape)
-        self.assertEqual(shifted.shape, signal.shape)
-        self.assertFalse(np.allclose(noisy, signal))
-        self.assertFalse(np.allclose(shifted, signal))
-
-    def test_standardize_features_uses_train_stats(self) -> None:
-        x_train = np.array([[[1.0, 10.0], [3.0, 10.0]]], dtype=np.float32)
-        x_val = np.array([[[5.0, 12.0], [1.0, 10.0]]], dtype=np.float32)
-        x_test = np.array([[[2.0, 10.0], [2.0, 10.0]]], dtype=np.float32)
-
-        train_s, val_s, test_s, mean, std = standardize_features(x_train, x_val, x_test)
-        self.assertEqual(train_s.shape, x_train.shape)
-        self.assertEqual(val_s.shape, x_val.shape)
-        self.assertEqual(test_s.shape, x_test.shape)
-        self.assertAlmostEqual(float(mean[0, 0, 0]), 2.0, places=5)
-        self.assertAlmostEqual(float(std[0, 0, 1]), 1.0, places=5)
-        self.assertAlmostEqual(float(np.mean(train_s[:, :, 0])), 0.0, places=5)
-        self.assertAlmostEqual(float(test_s[0, 0, 0]), 0.0, places=5)
+        decoded = ctc_greedy_decode(probs, charset)
+        self.assertEqual(decoded, ["AABC"])
 
 
 if __name__ == "__main__":

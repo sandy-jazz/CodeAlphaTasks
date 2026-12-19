@@ -1,11 +1,11 @@
-# Emotion Recognition from Speech
+# Handwritten Character Recognition
 
-Deep learning pipeline to recognize human emotions (e.g., happy, angry, sad, neutral, fearful, disgust, surprised) from speech audio using MFCC feature extraction and neural sequence models.
+Deep learning and image processing pipeline to recognize handwritten digits, alphabets, and words using Convolutional Neural Networks (CNN) and an extendable Convolutional Recurrent Neural Network (CRNN) with CTC decoding.
 
 ## Folder Structure
 
 ```text
-Emotion-Recognition-from-Speech/
+Handwritten-Character-Recognition/
 ├── data/
 │   ├── raw/
 │   └── processed/
@@ -13,10 +13,10 @@ Emotion-Recognition-from-Speech/
 ├── reports/
 ├── src/
 │   ├── __init__.py
-│   ├── data_augmentation.py
 │   ├── dataset_loader.py
-│   ├── feature_extraction.py
+│   ├── image_preprocessing.py
 │   ├── model_builder.py
+│   ├── sequence_decoder.py
 │   └── visualization.py
 ├── tests/
 │   ├── __init__.py
@@ -32,32 +32,13 @@ Emotion-Recognition-from-Speech/
 
 ## Key Features
 
-- Extracts MFCCs along with delta and delta-delta coefficients (plus optional spectral summary features: Chroma, Mel spectrogram, Spectral Contrast, Zero-Crossing Rate).
-- Supports four deep learning architectures: `cnn`, `rnn`, `lstm` (Bidirectional LSTM), and `cnn_lstm`.
-- Supports three benchmark speech emotion datasets: **RAVDESS**, **TESS**, and **EMO-DB** (individually or combined).
-- Leak-free preprocessing: train/val/test split is performed before augmentation and standardization.
-- Includes optional training audio augmentation (white noise, time shift, time stretch, pitch shift).
-- Saves evaluation metrics, classification reports, training curves, confusion matrices, and waveform/MFCC plots in `reports/`.
-
-## Supported Datasets
-
-Place downloaded `.wav` files under `data/raw/`:
-
-```text
-data/raw/
-├── ravdess/
-│   └── Actor_01/
-│       └── 03-01-03-01-01-01-01.wav
-├── tess/
-│   └── OAF_happy/
-│       └── OAF_back_happy.wav
-└── emodb/
-    └── 03a01Fa.wav
-```
-
-- **RAVDESS**: Ryerson Audio-Visual Database of Emotional Speech and Song
-- **TESS**: Toronto Emotional Speech Set
-- **EMO-DB**: Berlin Database of Emotional Speech
+- Supports **MNIST** (digits `0-9`), **EMNIST** (`digits`, `letters`, `balanced`, `byclass`), and custom image folders (`class_name/*.png`).
+- Automatic EMNIST orientation correction and 1-indexed label adjustment for `emnist_letters`.
+- Image preprocessing pipeline: auto-inversion for light backgrounds, Otsu binarization, aspect-ratio-preserving crop and centering into `28x28`, and normalization.
+- **CNN** architecture for single-character classification (`train.py --model cnn`).
+- **CRNN** (`Conv2D + Bidirectional LSTM + CTC`) architecture extendable to full word or sentence recognition (`train.py --model crnn --manifest words.csv`).
+- Three inference modes in `predict.py`: `single` (character CNN), `segment` (vertical projection word splitting + CNN), and `crnn` (end-to-end CRNN + CTC greedy decode).
+- Saves sample grids, training curves, confusion matrices, prediction plots, metrics JSON, and classification reports in `reports/`.
 
 ## Installation
 
@@ -69,32 +50,54 @@ pip install -r requirements.txt
 
 ## Usage
 
-### Train a Model
+### Train CNN on MNIST or EMNIST
 
 ```bash
-python train.py --dataset ravdess --model lstm --epochs 60 --batch-size 32 --augment
+python train.py --model cnn --dataset mnist --epochs 20 --batch-size 128
+python train.py --model cnn --dataset emnist_letters --epochs 25 --batch-size 128
+python train.py --model cnn --dataset emnist_balanced --epochs 25 --batch-size 128
 ```
 
-Other model options: `--model cnn`, `--model rnn`, `--model lstm`, `--model cnn_lstm`.
+### Train CNN on a Custom Folder
 
-Other dataset options: `--dataset ravdess`, `--dataset tess`, `--dataset emodb`, `--dataset all`.
-
-Filter specific emotions:
+Organize images as `data/raw/custom/<label>/*.png`, then run:
 
 ```bash
-python train.py --dataset all --model cnn_lstm --emotions neutral happy sad angry
+python train.py --model cnn --dataset custom_dir --raw-dir data/raw/custom --epochs 25
+```
+
+### Train CRNN for Word/Sentence Recognition
+
+Prepare a CSV manifest with columns `filepath,text`, then run:
+
+```bash
+python train.py --model crnn --manifest data/raw/words.csv --epochs 40 --batch-size 32
 ```
 
 ### Evaluate a Saved Model
 
 ```bash
-python evaluate.py --model-path models/lstm_ser_model.keras
+python evaluate.py --model-path models/cnn_mnist.keras
 ```
 
-### Predict Emotion from an Audio File
+### Predict
+
+Single character:
 
 ```bash
-python predict.py --audio path/to/sample.wav --model-path models/lstm_ser_model.keras --plot
+python predict.py --mode single --image path/to/char.png --model-path models/cnn_mnist.keras --plot
+```
+
+Multi-character word via segmentation + CNN:
+
+```bash
+python predict.py --mode segment --image path/to/word.png --model-path models/cnn_emnist_letters.keras
+```
+
+End-to-end word/sentence via CRNN + CTC decoding:
+
+```bash
+python predict.py --mode crnn --image path/to/word.png --model-path models/crnn_hcr_model.keras
 ```
 
 ### Run Unit Tests
@@ -106,10 +109,10 @@ python -m unittest discover -s tests -v
 ## Push to GitHub
 
 ```bash
-cd Emotion-Recognition-from-Speech
+cd Handwritten-Character-Recognition
 git init
 git add .
-git commit -m "Initial commit: Emotion Recognition from Speech"
+git commit -m "Initial commit: Handwritten Character Recognition"
 git branch -M main
 git remote add origin https://github.com/<your-username>/<your-repo-name>.git
 git push -u origin main

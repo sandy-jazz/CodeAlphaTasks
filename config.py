@@ -7,66 +7,39 @@ PROCESSED_DATA_DIR = DATA_DIR / "processed"
 MODELS_DIR = BASE_DIR / "models"
 REPORTS_DIR = BASE_DIR / "reports"
 
-SAMPLE_RATE = 22050
-DURATION = 3.0
-OFFSET = 0.0
-N_MFCC = 40
-N_FFT = 2048
-HOP_LENGTH = 512
-N_MELS = 128
-MAX_PAD_LEN = 130
+CHAR_IMAGE_SIZE = 28
+WORD_IMAGE_HEIGHT = 32
+WORD_IMAGE_WIDTH = 128
 
-EPOCHS = 60
-BATCH_SIZE = 32
+EPOCHS = 20
+BATCH_SIZE = 128
 LEARNING_RATE = 0.001
-TEST_SIZE = 0.2
 VAL_SIZE = 0.1
 RANDOM_STATE = 42
 
-RAVDESS_EMOTIONS = {
-    "01": "neutral",
-    "02": "calm",
-    "03": "happy",
-    "04": "sad",
-    "05": "angry",
-    "06": "fearful",
-    "07": "disgust",
-    "08": "surprised",
+MNIST_CLASSES = list("0123456789")
+EMNIST_DIGITS_CLASSES = list("0123456789")
+EMNIST_LETTERS_CLASSES = list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+EMNIST_BALANCED_CLASSES = list("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabdefghnqrt")
+EMNIST_BYCLASS_CLASSES = list("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+
+DATASET_CLASSES = {
+    "mnist": MNIST_CLASSES,
+    "emnist_digits": EMNIST_DIGITS_CLASSES,
+    "emnist_letters": EMNIST_LETTERS_CLASSES,
+    "emnist_balanced": EMNIST_BALANCED_CLASSES,
+    "emnist_byclass": EMNIST_BYCLASS_CLASSES,
 }
 
-TESS_EMOTIONS = {
-    "pleasant_surprised": "surprised",
-    "pleasant_surprise": "surprised",
-    "angry": "angry",
-    "disgust": "disgust",
-    "fearful": "fearful",
-    "fear": "fearful",
-    "happy": "happy",
-    "neutral": "neutral",
-    "surprised": "surprised",
-    "sad": "sad",
-    "ps": "surprised",
-}
+CRNN_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz "
 
-EMODB_EMOTIONS = {
-    "W": "angry",
-    "L": "boredom",
-    "E": "disgust",
-    "A": "fearful",
-    "F": "happy",
-    "T": "sad",
-    "N": "neutral",
-}
+SUPPORTED_DATASETS = (
+    "mnist",
+    "emnist_digits",
+    "emnist_letters",
+    "emnist_balanced",
+    "emnist_byclass",
+    "custom_dir",
+)
 
-COMMON_EMOTIONS = [
-    "neutral",
-    "happy",
-    "sad",
-    "angry",
-    "fearful",
-    "disgust",
-    "surprised",
-]
-
-SUPPORTED_ARCHITECTURES = ("cnn", "rnn", "lstm", "cnn_lstm")
-SUPPORTED_DATASETS = ("ravdess", "tess", "emodb", "all")
+SUPPORTED_ARCHITECTURES = ("cnn", "crnn")

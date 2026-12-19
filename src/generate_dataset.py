@@ -1,10 +1,3 @@
-"""Generate a realistic synthetic dataset for creditworthiness classification.
-
-The dataset simulates past financial history for 5,000 loan applicants with
-correlated financial variables, realistic noise, class imbalance (~70/30), and
-a small fraction of missing values to exercise preprocessing pipelines.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -26,12 +19,10 @@ LOAN_TERMS = [12, 24, 36, 48, 60]
 
 
 def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFrame:
-    """Create a reproducible synthetic credit history dataset."""
     rng = np.random.default_rng(seed)
 
     age = np.clip(rng.normal(loc=39, scale=11, size=n_samples).round(), 21, 70).astype(int)
 
-    # Income correlates modestly with age and employment stability
     max_emp = np.maximum(age - 20, 1)
     employment_years = np.clip(
         rng.gamma(shape=2.2, scale=3.2, size=n_samples),
@@ -50,7 +41,6 @@ def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFra
     )
     loan_term_months = rng.choice(LOAN_TERMS, size=n_samples, p=[0.08, 0.16, 0.40, 0.14, 0.22])
 
-    # Latent financial health factor introduces realistic correlations
     latent_health = rng.normal(0.0, 1.0, size=n_samples)
 
     credit_history_years = np.clip(
@@ -65,7 +55,6 @@ def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFra
         20,
     ).astype(int)
 
-    # Credit limit grows with income and credit history
     credit_limit = np.clip(
         annual_income * rng.uniform(0.18, 0.65, size=n_samples)
         * (1.0 + 0.025 * credit_history_years),
@@ -73,12 +62,10 @@ def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFra
         150_000,
     ).round(-2)
 
-    # Utilization inversely correlated with latent health
     base_util = 1.0 / (1.0 + np.exp(0.95 * latent_health + 0.25))
     utilization = np.clip(base_util + rng.normal(0, 0.16, size=n_samples), 0.01, 1.25)
     credit_balance = (credit_limit * utilization).round(0)
 
-    # Existing debt includes revolving + installment debt
     total_existing_debt = np.clip(
         credit_balance + annual_income * np.clip(rng.gamma(1.6, 0.14, size=n_samples) - 0.06 * latent_health, 0.02, 1.4),
         0,
@@ -92,14 +79,12 @@ def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFra
         15_000,
     ).round(2)
 
-    # Loan request relative to income
     loan_amount = np.clip(
         annual_income * rng.uniform(0.08, 0.45, size=n_samples),
         1_500,
         65_000,
     ).round(-2)
 
-    # Delinquencies and payment history correlated with latent health
     late_30_rate = np.exp(-0.9 - 0.85 * latent_health)
     num_late_payments_30d = np.clip(rng.poisson(lam=late_30_rate), 0, 12).astype(int)
 
@@ -122,7 +107,6 @@ def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFra
         1.00,
     ).round(3)
 
-    # Liquid balances
     savings_balance = np.clip(
         annual_income * np.exp(-2.3 + 0.75 * latent_health + rng.normal(0, 0.7, size=n_samples)),
         0,
@@ -134,7 +118,6 @@ def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFra
         60_000,
     ).round(0)
 
-    # Interest rate reflects risk profile + loan term
     interest_rate = np.clip(
         11.2
         - 2.6 * latent_health
@@ -146,7 +129,6 @@ def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFra
         28.9,
     ).round(2)
 
-    # Compute target probability using realistic credit risk log-odds
     dti = (monthly_debt_payment * 12.0) / np.maximum(annual_income, 1.0)
     lti = loan_amount / np.maximum(annual_income, 1.0)
     liquidity = (savings_balance + checking_balance) / np.maximum(monthly_debt_payment * 6.0, 500.0)
@@ -166,7 +148,6 @@ def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFra
         {"OWN": 0.35, "MORTGAGE": 0.25, "RENT": -0.15}
     ).to_numpy()
 
-    # Nonlinear penalty for stacked risk factors so tree ensembles can shine slightly
     stacked_risk_penalty = (
         -0.95 * ((utilization > 0.75) & (num_late_payments_30d >= 2)).astype(float)
         -0.80 * ((dti > 0.42) & (liquidity < 0.8)).astype(float)
@@ -190,7 +171,7 @@ def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFra
         + purpose_effect
         + home_effect
         + stacked_risk_penalty
-        + rng.normal(0, 0.85, size=n_samples)  # unobservable real-world factors
+        + rng.normal(0, 0.85, size=n_samples)
     )
 
     prob_good = 1.0 / (1.0 + np.exp(-log_odds))
@@ -223,7 +204,6 @@ def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFra
         }
     )
 
-    # Inject small realistic missingness (~2–3%) in selected financial history columns
     for col, frac in [
         ("employment_years", 0.03),
         ("savings_balance", 0.025),
@@ -236,7 +216,6 @@ def generate_credit_dataset(n_samples: int = 5000, seed: int = 42) -> pd.DataFra
 
 
 def save_dataset(output_path: Path, n_samples: int = 5000, seed: int = 42) -> pd.DataFrame:
-    """Generate and persist the credit dataset as CSV."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     df = generate_credit_dataset(n_samples=n_samples, seed=seed)
     df.to_csv(output_path, index=False)

@@ -59,24 +59,6 @@ Implemented inside `src/features.py` (`FinancialFeatureEngineer`) as part of eve
 - `income_per_account` — annual income divided by open accounts
 - `employment_stability_ratio` — employment years divided by adult working years
 
-## Quick Start
-
-```powershell
-# 1. Create and activate a virtual environment (optional if packages are installed)
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-
-# 2. (Optional) Regenerate data, retrain models, and rebuild evaluation plots
-python src/train.py
-
-# 3. Launch the interactive Streamlit dashboard
-streamlit run app.py
-
-# 4. Run automated checks
-python tests/test_pipeline.py
-```
-
 ## Dashboard Views
 
 - **Credit predictor** — score sample or custom applicants, compare all three models against an adjustable approval threshold, inspect the illustrative 300–850 score band, and review engineered ratios vs. benchmarks.
